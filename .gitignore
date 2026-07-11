@@ -5,6 +5,8 @@ build/
 dist/
 wheels/
 *.egg-info
+output/transcripts/
+.DS_Store
 
 # Virtual environments
 .venv

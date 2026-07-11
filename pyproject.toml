@@ -20,6 +20,11 @@ dev = [
     "pytest>=9.0.3",
     "pytest-httpx>=0.36.2",
 ]
+pipeline = [
+    "yt-dlp>=2024.1",
+    "youtube-transcript-api>=0.6",
+    "rapidfuzz>=3.0",
+]
 
 [tool.pytest.ini_options]
 markers = ["slow: live HTTP requests against Wikiquote"]
