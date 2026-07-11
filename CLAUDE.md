@@ -1,4 +1,4 @@
-# Kaamelott Scraper — CLAUDE.md
+# Kaamelott Scraper - CLAUDE.md
 
 ## Purpose
 
@@ -40,8 +40,53 @@ class Quote(BaseModel):
     text: str             # quote text
     actorName: str        # actor who played the character
     film: str             # show or film title
-    season: str | None    # "Livre I" … "Livre VI", None for films
+    season: str | None    # "Livre I" ... "Livre VI", None for films
     episode: str | None   # episode name only (number prefix stripped), None for films
+```
+
+## Enrichment Pipeline
+
+Three scripts in `scripts/` extend `output/quotes.json` with YouTube data. Run them after the scraper, in order.
+
+**Setup:** `uv sync --group pipeline`
+
+**Prerequisites:**
+- YouTube Data API key (Google Cloud Console) for `map_episodes.py`
+- French VPN active before running `add_timestamps.py` (some videos are geo-restricted)
+- Safari browser (cookies used by `add_timestamps.py` for YouTube auth)
+
+### Script Map
+
+| Script | Input | Output | Notes |
+|--------|-------|--------|-------|
+| `scripts/map_episodes.py --api-key KEY` | YouTube Data API | `output/episodes.json` | One-time; lists all @KaamelottOfficiel videos and maps title -> season/episode |
+| `scripts/add_video_ids.py` | `quotes.json` + `episodes.json` | `quotes.json` enriched | Joins on season+episode, writes `youtubeVideoId` into each matching quote |
+| `scripts/add_timestamps.py` | `quotes.json` | `quotes.json` enriched | Fetches French transcripts, fuzzy-matches quote text, writes `youtubeStartSeconds`. Caches transcripts in `output/transcripts/` |
+
+### Enriched Output Model
+
+Fields added to each quote by the pipeline:
+
+```python
+youtubeVideoId: str | None       # YouTube video ID for the episode
+youtubeStartSeconds: int | None  # timestamp where the quote appears
+```
+
+Film quotes (`season is None`) are skipped by both enrichment scripts.
+
+### Intermediate File
+
+`output/episodes.json` — produced by `map_episodes.py`, consumed by `add_video_ids.py`:
+
+```json
+[
+  {
+    "season": "Livre I",
+    "episode": "La Romance de Lancelot",
+    "youtubeVideoId": "dQw4w9WgXcQ",
+    "title": "La Romance de Lancelot - Kaamelott - Livre I"
+  }
+]
 ```
 
 ## Source Pages
@@ -55,5 +100,5 @@ class Quote(BaseModel):
 - Section headers use `<div class="mw-heading mw-headingN"><hN>` (modern MediaWiki format)
 - Quote text is in `<div class="citation">` elements
 - References are in `<ul><li><div class="ref">` following each citation
-- Sub-page links appear as `<dl><dd><a href="/wiki/Kaamelott/…">`
+- Sub-page links appear as `<dl><dd><a href="/wiki/Kaamelott/...">`
 - Episode number prefixes (`"16 : Les tuteurs"`, `"68; Spiritueux"`, `"30 La Garde Royale"`) are stripped by `parse_reference()`

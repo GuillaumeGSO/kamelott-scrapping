@@ -54,62 +54,74 @@ uv run pytest -m slow   # + live integration test (~20s)
 - Python 3.12+
 - [uv](https://docs.astral.sh/uv/)
 
+## TODO
+
+- **Normalize unicode in scraper output** (`src/kamelott_scrapper/scraper.py`): bake the unicode cleanup into `save_quotes()` so future scrapes don't produce ambiguous characters (no-break spaces, smart apostrophes, curly quotes, ellipsis). Currently this normalization must be applied manually to `output/quotes.json` after each run.
+
 ---
 
 ## YouTube Enrichment Pipeline
 
-The `scripts/` directory extends the dataset with YouTube timestamps, linking each quote to the exact moment in its source episode. Output files are then consumed by [kamelott-lambda](https://github.com/GuillaumeGSO/kamelott-lambda) to load into DynamoDB.
+The `scripts/` directory extends the dataset with YouTube video IDs and timestamps, linking each quote to the exact moment in its source episode. The enriched `output/quotes.json` is consumed by [kamelott-lambda](https://github.com/GuillaumeGSO/kamelott-lambda) to load into DynamoDB.
 
-### Additional setup
+### Prerequisites
+
+**Install pipeline dependencies:**
 
 ```bash
 uv sync --group pipeline
 ```
 
-### Step 1 — Map episodes to YouTube videos (one-time)
-[@KaamelottOfficiel](https://www.youtube.com/@KaamelottOfficiel)
+**YouTube Data API key** - required for Step 1. Create one in [Google Cloud Console](https://console.cloud.google.com/) under *APIs & Services -> Credentials*.
+
+**VPN (French server)** - required for Step 3. Some Kaamelott episodes on YouTube are geo-restricted to France. Connect to a French VPN server before running `add_timestamps.py`, otherwise those videos will be skipped with a `Geo-blocked` warning.
+
+### Step 1 - Map episodes to YouTube videos (one-time)
 
 ```bash
-uv run python scripts/map_episodes.py --channel https://www.youtube.com/@KaamelottOfficiel
+uv run python scripts/map_episodes.py --api-key <YOUR_YOUTUBE_API_KEY>
 ```
 
-Uses `yt-dlp` to list all videos from the Kaamelott YouTube channel and parses the season/episode from each title. Produces `output/episodes.json`:
+Calls the YouTube Data API v3 to list all videos from the [@KaamelottOfficiel](https://www.youtube.com/@KaamelottOfficiel) uploads playlist and parses the season/episode from each title. Produces `output/episodes.json`:
 
 ```json
 [
   {
     "season": "Livre I",
     "episode": "La Romance de Lancelot",
-    "youtube_video_id": "dQw4w9WgXcQ",
-    "title": "Kaamelott - Livre I - La Romance de Lancelot"
+    "youtubeVideoId": "dQw4w9WgXcQ",
+    "title": "La Romance de Lancelot - Kaamelott - Livre I"
   }
 ]
 ```
 
-### Step 2 — Enrich quotes with YouTube timestamps (one-time)
+### Step 2 - Add video IDs to quotes (one-time)
 
 ```bash
-uv run python scripts/enrich_quotes.py
+uv run python scripts/add_video_ids.py
 ```
 
-For each TV quote in `output/quotes.json`, fetches the episode transcript from YouTube and fuzzy-matches the quote text to find its start timestamp. Produces `output/youtube_enrichment.json`. Film quotes (no season/episode) are skipped.
+Joins `output/quotes.json` with `output/episodes.json` by season + episode name and writes `youtubeVideoId` directly into each matching quote in `output/quotes.json`. Film quotes (no season/episode) are skipped.
 
-```json
-[
-  {
-    "quoteId": "K2XGnTT5",
-    "youtube_video_id": "dQw4w9WgXcQ",
-    "youtube_start_seconds": 42
-  }
-]
+### Step 3 - Add timestamps to quotes
+
+> **Requires a French VPN** - connect before running this step.
+
+```bash
+uv run python scripts/add_timestamps.py
 ```
+
+For each quote that has a `youtubeVideoId`, fetches the French transcript via `youtube-transcript-api` (using Safari cookies for authentication) and fuzzy-matches the quote text to find its start time. Writes `youtubeStartSeconds` back into `output/quotes.json`. Transcripts are cached in `output/transcripts/` to avoid re-fetching.
+
+Videos that are geo-blocked outside France are logged as `Geo-blocked <video_id>` and skipped - connect to a French VPN and re-run to pick them up.
 
 ### Full pipeline order
 
 ```
-uv run kamelott-scrapper                                  # scrape quotes → output/quotes.json
-uv run python scripts/map_episodes.py --channel <url>    # map episodes → output/episodes.json
-uv run python scripts/enrich_quotes.py                   # match timestamps → output/youtube_enrichment.json
+uv run kamelott-scrapper                              # scrape quotes     -> output/quotes.json
+uv run python scripts/map_episodes.py --api-key KEY  # map episodes       -> output/episodes.json
+uv run python scripts/add_video_ids.py               # add video IDs      -> output/quotes.json (enriched)
+uv run python scripts/add_timestamps.py              # add timestamps     -> output/quotes.json (enriched)
 ```
 
-Then hand off `output/quotes.json` and `output/youtube_enrichment.json` to [kamelott-lambda](https://github.com/GuillaumeGSO/kamelott-lambda) to load into DynamoDB.
+Then hand off `output/quotes.json` to [kamelott-lambda](https://github.com/GuillaumeGSO/kamelott-lambda) to load into DynamoDB.
